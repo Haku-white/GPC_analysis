@@ -4,6 +4,7 @@ import plotly.graph_objects as go
 import io
 import re
 import numpy as np
+from style_presets import init_default, render_preset_ui
 
 st.set_page_config(page_title="GPC Data Visualization", layout="wide")
 
@@ -320,18 +321,41 @@ if True:
             st.sidebar.error("最大値は最小値より大きい値を指定してください。")
             x_range_max = x_range_min + 1.0
 
-        tick_interval = st.sidebar.number_input("横軸メモリの間隔", min_value=0.1, max_value=10.0, value=1.0, step=1.0, key="ui_tick_interval")
+        # スタイルプリセットの対象となる設定の初期値
+        style_defaults = {
+            "ui_tick_interval": 1.0,
+            "ui_title_font": 20,
+            "ui_tick_font": 18,
+            "ui_legend_font": 14,
+            "ui_line_width": 2.5,
+            "ui_peak_line_width": 1.5,
+            "ui_show_yaxis": False,
+            "ui_show_legend": True,
+            "ui_img_format": "svg",
+            "ui_export_width": 500,
+            "ui_export_height": 320,
+        }
+        for k, v in style_defaults.items():
+            init_default(k, v)
+
+        tick_interval = st.sidebar.number_input("横軸メモリの間隔", min_value=0.1, max_value=10.0, step=1.0, key="ui_tick_interval")
 
         st.sidebar.divider()
         st.sidebar.subheader("フォント設定")
-        axis_title_font_size = st.sidebar.number_input("軸タイトルの文字サイズ", min_value=10, max_value=40, value=20, step=1, key="ui_title_font")
-        axis_tick_font_size = st.sidebar.number_input("軸ラベル(数値)の文字サイズ", min_value=10, max_value=40, value=18, step=1, key="ui_tick_font")
+        axis_title_font_size = st.sidebar.number_input("軸タイトルの文字サイズ", min_value=10, max_value=80, step=1, key="ui_title_font")
+        axis_tick_font_size = st.sidebar.number_input("軸ラベル(数値)の文字サイズ", min_value=10, max_value=80, step=1, key="ui_tick_font")
+        legend_font_size = st.sidebar.number_input("凡例の文字サイズ", min_value=8, max_value=80, step=1, key="ui_legend_font")
 
         st.sidebar.divider()
-        show_yaxis = st.sidebar.checkbox("縦軸（強度数値）を表示", value=False, key="ui_show_yaxis")
+        st.sidebar.subheader("線の設定")
+        line_width = st.sidebar.number_input("クロマトグラムの線の太さ", min_value=0.5, max_value=10.0, step=0.5, format="%.1f", key="ui_line_width")
+        peak_line_width = st.sidebar.number_input("ピークトップ線の太さ", min_value=0.5, max_value=10.0, step=0.5, format="%.1f", key="ui_peak_line_width")
+
+        st.sidebar.divider()
+        show_yaxis = st.sidebar.checkbox("縦軸（強度数値）を表示", key="ui_show_yaxis")
 
         st.sidebar.subheader("凡例の設定")
-        show_legend_ui = st.sidebar.checkbox("グラフ右上の凡例を表示", value=True, key="ui_show_legend")
+        show_legend_ui = st.sidebar.checkbox("グラフ右上の凡例を表示", key="ui_show_legend")
         legend_x = st.sidebar.slider("凡例の横位置 (X座標)", min_value=0.0, max_value=1.1, value=st.session_state.get("legend_pos_x", 0.99), step=0.01, key="ui_legend_x")
         legend_y = st.sidebar.slider("凡例の縦位置 (Y座標)", min_value=0.0, max_value=1.1, value=st.session_state.get("legend_pos_y", 0.99), step=0.01, key="ui_legend_y")
 
@@ -344,7 +368,7 @@ if True:
             with st.sidebar.expander(f"メモ {i+1}"):
                 show_ann = st.checkbox("このメモを表示する", value=True, key=f"ann_show_{i}")
                 text = st.text_input(f"表示テキスト", value=f"Memo {i+1}", key=f"ann_text_{i}")
-                font_size = st.number_input("文字サイズ", min_value=8, max_value=40, value=14, step=1, key=f"ann_s_{i}")
+                font_size = st.number_input("文字サイズ", min_value=8, max_value=80, value=14, step=1, key=f"ann_s_{i}")
                 color_ann = st.color_picker("文字色", value="#000000", key=f"ann_c_{i}")
 
                 # 手動スライダーに変更
@@ -367,12 +391,20 @@ if True:
 
         st.sidebar.divider()
         st.sidebar.header("💾 保存設定")
-        img_format = st.sidebar.radio("カメラアイコンでの保存形式", ["svg", "png"], index=0, key="ui_img_format")
+        img_format = st.sidebar.radio("カメラアイコンでの保存形式", ["svg", "png"], key="ui_img_format")
         col_w, col_h = st.sidebar.columns(2)
         with col_w:
-            export_width = st.number_input("出力幅 (px)", min_value=200, max_value=3000, value=500, step=50, key="ui_export_width")
+            export_width = st.number_input("出力幅 (px)", min_value=200, max_value=3000, step=50, key="ui_export_width")
         with col_h:
-            export_height = st.number_input("出力高さ (px)", min_value=200, max_value=3000, value=320, step=50, key="ui_export_height")
+            export_height = st.number_input("出力高さ (px)", min_value=200, max_value=3000, step=50, key="ui_export_height")
+
+        st.sidebar.divider()
+        render_preset_ui(
+            "gpc",
+            style_keys=list(style_defaults.keys()),
+            defaults=style_defaults,
+            color_keys=[f"color_{fn}" for fn in data_dict.keys()],
+        )
 
         st.sidebar.divider()
         st.sidebar.header("⚙ 各データの設定 (色・Y軸オフセット)")
@@ -386,7 +418,8 @@ if True:
                 custom_legend_name = st.text_input("凡例の表示名", value=st.session_state.get(f"legend_name_{filename}", series_name), key=f"legend_input_{filename}")
                 st.session_state[f"legend_name_{filename}"] = custom_legend_name
 
-                color = st.color_picker("線の色", value="#000000", key=f"color_{filename}")
+                init_default(f"color_{filename}", "#000000")
+                color = st.color_picker("線の色", key=f"color_{filename}")
 
                 diff_y = 1.0 # Normalized range is 0 to 1, thus diff_y is approx 1
                 max_y_offset = diff_y * 10.0 # 広めの操作可能範囲
@@ -502,7 +535,7 @@ if True:
                 mode='lines',
                 line_shape='spline',
                 name=mapped_series_name,
-                line=dict(color=settings['color'], width=2.5),
+                line=dict(color=settings['color'], width=line_width),
                 cliponaxis=True  # 領域外（SVGエクスポート時など）をクリッピング
             ))
 
@@ -538,7 +571,7 @@ if True:
                 x0=shape['x'], x1=shape['x'],
                 y0=y_axis_min, y1=shape['y'],
                 yref="y", xref="x",
-                line=dict(width=1.5, dash=shape['dash'], color=shape['color']),
+                line=dict(width=peak_line_width, dash=shape['dash'], color=shape['color']),
                 opacity=0.8
             )
 
@@ -547,7 +580,7 @@ if True:
         show_border = False
 
         # 凡例の表示/非表示（ファイルの数が2つ以上かつ、UIのチェックがONのとき）
-        show_legend_final = (len(data_dict) >= 2) and show_legend_ui
+        show_legend_final = (len(ordered_files) >= 2) and show_legend_ui
 
         # セッションに保存された凡例の位置（スライダーから）を適用
         st.session_state["legend_pos_x"] = legend_x
@@ -561,7 +594,7 @@ if True:
             legend=dict(
                 yanchor="top", y=legend_y,
                 xanchor="right", x=legend_x,
-                font=dict(size=14, color="black", family="Arial, sans-serif"),
+                font=dict(size=legend_font_size, color="black", family="Arial, sans-serif"),
                 bgcolor="rgba(255,255,255,0.7)" # 半透明の背景でグラフとの重なりを緩和
             )
         )
@@ -689,7 +722,8 @@ if data_dict:
                          and not k.startswith("uploaded_")
                          and not k.startswith("up_")
                          and not k.startswith("down_")
-                         and not k.startswith("btn_")}
+                         and not k.startswith("btn_")
+                         and not k.startswith("preset_")}
 
         project_data = {
             'data_dict': data_dict,
