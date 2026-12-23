@@ -49,21 +49,50 @@ def get_series_name(filename):
         return filename[:-4]
     return filename
 
+def decode_text(file_content):
+    """LabSolutionsの出力はShift-JIS(cp932)のことが多いので、UTF-8で読めなければcp932で読む"""
+    for enc in ("utf-8-sig", "cp932"):
+        try:
+            return file_content.decode(enc)
+        except UnicodeDecodeError:
+            continue
+    return file_content.decode("utf-8", errors="replace")
+
+
+def _is_numeric_row(line):
+    parts = re.split(r"[\t,]", line.strip())
+    if len(parts) < 2:
+        return False
+    try:
+        float(parts[0])
+        float(parts[1])
+        return True
+    except ValueError:
+        return False
+
+
+def _find_section(lines, pattern):
+    """[LC Chromatogram(AD2)] のような見出し行を探す。AD2 があれば優先し、なければ他の検出器の見出しを使う"""
+    preferred, fallback = -1, -1
+    for i, line in enumerate(lines):
+        m = re.search(pattern, line)
+        if m:
+            if "(AD2)" in m.group(0) and preferred == -1:
+                preferred = i
+            elif fallback == -1:
+                fallback = i
+    return preferred if preferred != -1 else fallback
+
+
 @st.cache_data(show_spinner=False)
 def parse_gpc_file(file_content, filename):
-    lines = file_content.decode("utf-8", errors="replace").splitlines()
+    lines = decode_text(file_content).splitlines()
 
     df_chrom = pd.DataFrame()
     df_mw = pd.DataFrame()
 
-    idx_mw = -1
-    idx_chrom = -1
-
-    for i, line in enumerate(lines):
-        if "[Average Molecular Weight Table(AD2)]" in line:
-            idx_mw = i
-        if "[LC Chromatogram(AD2)]" in line:
-            idx_chrom = i
+    idx_mw = _find_section(lines, r"\[Average Molecular Weight Table\(.*?\)\]")
+    idx_chrom = _find_section(lines, r"\[LC Chromatogram\(.*?\)\]")
 
     if idx_mw != -1:
         header_idx = -1
@@ -107,7 +136,13 @@ def parse_gpc_file(file_content, filename):
 
     # Parse Chromatogram
     if idx_chrom != -1:
+        # 見出しの下にある設定行 (Interval, # of Points など) を飛ばし、数値が2つ並ぶ最初の行からを波形データとする。
+        # 見つからない場合は従来どおり見出しの8行下から読む。
         start_idx = idx_chrom + 8
+        for i in range(idx_chrom + 1, min(idx_chrom + 40, len(lines))):
+            if _is_numeric_row(lines[i]):
+                start_idx = i
+                break
         if start_idx < len(lines):
             chrom_lines = []
             for i in range(start_idx, len(lines)):
@@ -162,6 +197,7 @@ def normalize_data(df, x_min, x_max):
 
 
 import pickle
+from safe_pickle import safe_loads
 
 # --- Main App ---
 col_up1, col_up2 = st.columns(2)
@@ -194,7 +230,7 @@ data_dict = {}
 
 if project_file is not None:
     try:
-        project_data = pickle.loads(project_file.getvalue())
+        project_data = safe_loads(project_file.getvalue())
         data_dict = project_data.get('data_dict', {})
         loaded_state = project_data.get('session_state', {})
 
@@ -222,7 +258,7 @@ elif uploaded_files:
                     'df_mw': df_mw
                 }
             else:
-                st.warning(f"{file.name}: クロマトグラムデータが見つかりませんでした。[LC Chromatogram(AD2)] の8行下以降のデータをご確認ください。")
+                st.warning(f"{file.name}: クロマトグラムデータが見つかりませんでした。LabSolutionsでASCII出力したファイルに [LC Chromatogram(...)] の見出しと数値データがあるかご確認ください。")
         except Exception as e:
             st.error(f"{file.name} の読み込みに失敗しました: {e}")
 
@@ -320,6 +356,9 @@ if True:
         if x_range_min >= x_range_max:
             st.sidebar.error("最大値は最小値より大きい値を指定してください。")
             x_range_max = x_range_min + 1.0
+
+        _rt_all = pd.concat([d['df_chrom']["Retention time [min]"] for d in data_dict.values()])
+        st.sidebar.caption(f"読み込んだデータの保持時間: {_rt_all.min():g} 〜 {_rt_all.max():g} min")
 
         # スタイルプリセットの対象となる設定の初期値
         style_defaults = {
@@ -422,7 +461,8 @@ if True:
                 color = st.color_picker("線の色", key=f"color_{filename}")
 
                 diff_y = 1.0 # Normalized range is 0 to 1, thus diff_y is approx 1
-                max_y_offset = diff_y * 10.0 # 広めの操作可能範囲
+                # ファイルが多いと初期値 (-1.5 x 順番) がスライダーの範囲外になりエラーになるため、本数に応じて広げる
+                max_y_offset = max(diff_y * 10.0, 1.5 * len(ordered_files) + 1.0)
                 step_y = 0.1
 
                 # 逆順をやめ、そのままのインデックスで負の方向にずらしていく（-1.5刻み）
@@ -435,6 +475,7 @@ if True:
                 slider_key = f"y_offset_pos_{i}"
                 if slider_key not in st.session_state:
                     st.session_state[slider_key] = default_y
+                st.session_state[slider_key] = min(max(float(st.session_state[slider_key]), -max_y_offset), max_y_offset)
 
                 y_offset = st.slider("Y軸 オフセット (標準化後)", min_value=float(-max_y_offset), max_value=float(max_y_offset), value=float(st.session_state[slider_key]), step=step_y, key=slider_key)
 
@@ -513,6 +554,9 @@ if True:
             df_inner = df_sorted[plot_mask]
 
             parts = [p for p in [left_pt, df_inner, right_pt] if p is not None and not p.empty]
+            if not parts:
+                st.warning(f"{mapped_series_name}: 指定した横軸範囲 ({x_min_val:g}〜{x_max_val:g} min) にデータがないため描画していません。サイドバーで範囲を広げてください。")
+                continue
             df_plot = pd.concat(parts, ignore_index=True).sort_values("Retention time [min]").reset_index(drop=True)
 
             x_data = df_plot["Retention time [min]"]
